@@ -49,12 +49,43 @@ if (new URLSearchParams(location.search).get('kiosk') === '1') {
         .packet-seen-landing, .blinking-tooltip.text-packet { animation:none; }
     }
 
-    /* Compact view: hide the page heading, announcement and footer; the nav stays. */
+    /* Compact view: hide the page heading, announcement and footer; the nav stays.
+       The page becomes exactly one window tall and the map takes whatever the nav
+       and the controls leave, so it fits however tall the nav wraps or the
+       window is, instead of subtracting a fixed guess from 100dvh. */
     body.map-compact .mesh-page-heading,
     body.map-compact .mesh-announcement,
     body.map-compact .mesh-footer,
-    body.map-compact .mesh-map-panel > .mesh-panel-title { display:none; }
-    body.map-compact.mesh-map-only .mesh-map-panel #map-wrapper { height:calc(100dvh - 210px); min-height:400px; }
+    body.map-compact .mesh-map-panel > .mesh-panel-title > h2 { display:none; }
+    body.map-compact.mesh-map-only { display:flex; flex-direction:column; min-height:100dvh; }
+    body.map-compact.mesh-map-only .mesh-content,
+    body.map-compact.mesh-map-only .mesh-explorer,
+    body.map-compact.mesh-map-only .mesh-map-panel { flex:1 1 auto; min-height:0; width:100%; }
+    body.map-compact.mesh-map-only .mesh-content { display:flex; flex-direction:column; }
+    body.map-compact.mesh-map-only .mesh-explorer { display:flex; }
+    /* The map is the only part that grows. The filters and buttons below it keep
+       exactly the layout of the normal view, so switching views never moves them
+       relative to the map's bottom edge. */
+    body.map-compact.mesh-map-only .mesh-map-panel {
+        position:relative; display:flex; flex-direction:column;
+    }
+    /* The wrapper's height comes from the flex layout, which a percentage height
+       cannot resolve against, so the map fills it as a flex item too. */
+    body.map-compact.mesh-map-only .mesh-map-panel #map-wrapper {
+        flex:1 1 auto; height:auto; min-height:240px; display:flex; flex-direction:column;
+    }
+    body.map-compact.mesh-map-only #map { flex:1 1 auto; height:auto; min-height:0; }
+    /* The panel title is hidden but its Fit network button stays, on the map
+       next to the zoom buttons. Load errors float over the map too. */
+    body.map-compact.mesh-map-only .mesh-map-panel > .mesh-panel-title { display:contents; }
+    body.map-compact.mesh-map-only .mesh-map-actions {
+        position:absolute; top:10px; left:52px; z-index:800;
+    }
+    body.map-compact.mesh-map-only #map-load-status:not(:empty) {
+        position:absolute; top:56px; left:52px; z-index:800;
+        background:var(--mesh-surface); padding:8px; border-radius:5px;
+    }
+    body.map-compact.mesh-map-only #map-load-status:empty { display:none; }
 
     .blinking-tooltip {
         background: var(--mesh-surface);
@@ -620,12 +651,44 @@ function applyChannelColors(){
         document.body.classList.toggle("map-compact", compact.checked);
         map.invalidateSize();
         compact.addEventListener("change", () => {
-            document.body.classList.toggle("map-compact", compact.checked);
-            map.invalidateSize();
+            setCompactView(compact.checked, compact);
             saveViewOptions();
         });
     }
 })();
+
+// Switch compact view without the page jumping under the pointer. The control
+// that was clicked stays where it is as far as scrolling allows; whatever
+// scrolling cannot absorb, the map panel glides instead of jumping, its bottom
+// edge held and its top edge growing or shrinking, and the map's content stays
+// put on screen while it resizes.
+function setCompactView(on, anchor){
+    const panel = document.querySelector(".mesh-map-panel");
+    const wrapper = document.getElementById("map-wrapper");
+    const y0 = anchor.getBoundingClientRect().top;
+    const p0 = panel.getBoundingClientRect();
+    const m0 = wrapper.getBoundingClientRect();
+
+    document.body.classList.toggle("map-compact", on);
+    window.scrollBy(0, anchor.getBoundingClientRect().top - y0);
+
+    const p1 = panel.getBoundingClientRect();
+    const m1 = wrapper.getBoundingClientRect();
+    // invalidateSize keeps the map's top-left corner; it is the bottom edge that
+    // is held, so move the view by the height change to keep its content there.
+    map.invalidateSize({ pan:false });
+    const mapGrow = Math.round(m1.height - m0.height);
+    if(mapGrow) map.panBy([0, -mapGrow], { animate:false });
+
+    const grow = p1.height - p0.height;
+    const shift = p0.bottom - p1.bottom;
+    if(reduceMotion.matches || !panel.animate || (Math.abs(shift) < 1 && grow <= 0)) return;
+    const radius = getComputedStyle(panel).borderRadius || "0px";
+    panel.animate([
+        { transform:`translateY(${shift}px)`, clipPath:`inset(${Math.max(grow, 0)}px 0 0 0 round ${radius})` },
+        { transform:"none", clipPath:`inset(0 0 0 0 round ${radius})` }
+    ], { duration:320, easing:"cubic-bezier(.4,0,.2,1)" });
+}
 
 function hashToUnit(str){
     let h = 2166136261;
